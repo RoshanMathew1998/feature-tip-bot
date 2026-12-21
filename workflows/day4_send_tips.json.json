@@ -1,0 +1,329 @@
+{
+  "name": "My workflow",
+  "nodes": [
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "id": "91094b05-c2de-43db-a5d7-61e7adeebb66",
+      "name": "When clicking ‘Execute workflow’"
+    },
+    {
+      "parameters": {
+        "fileSelector": "=/data/usage_events.csv",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1.1,
+      "position": [
+        224,
+        0
+      ],
+      "id": "1d68e920-a506-4b22-9d15-fd7315124d29",
+      "name": "Read/Write Files from Disk"
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "type": "n8n-nodes-base.extractFromFile",
+      "typeVersion": 1.2,
+      "position": [
+        448,
+        0
+      ],
+      "id": "2dc8cf6b-0cc9-4bbe-8ca1-0f483ff57104",
+      "name": "Extract from File"
+    },
+    {
+      "parameters": {
+        "jsCode": "const ALL_FEATURES = [\n  'upload', 'search', 'tag', 'share',\n  'export', 'bulk_edit', 'template', 'approval_workflow'\n];\n\nconst users = {};\n\nfor (const item of $input.all()) {\n  const userId = String(item.json.user_id).trim();\n  const feature = String(item.json.feature).trim();\n  const count = Number(item.json.count);\n\n  if (!ALL_FEATURES.includes(feature) || isNaN(count)) continue;\n\n  if (!users[userId]) users[userId] = {};\n  users[userId][feature] = (users[userId][feature] || 0) + count;\n}\n\nreturn Object.keys(users).sort().map(userId => ({\n  json: {\n    user_id: userId,\n    feature_counts: users[userId],\n    unused_features: ALL_FEATURES.filter(f => !(f in users[userId]))\n  }\n}));"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        672,
+        0
+      ],
+      "id": "a5a59513-c9c1-405f-ad7e-3b12a8352629",
+      "name": "Code in JavaScript"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=You are a product analyst for a document management app.\n\nThe app has these features: upload, search, tag, share, export, bulk_edit, template, approval_workflow.\n\nClassify the user into exactly one profile:\n- \"power user\": uses most or all features regularly\n- \"basic user\": uses only a few basic features\n- \"specialist\": uses one or two features very heavily and ignores others\n\nThen write exactly 2 short, friendly tips (one sentence each) about features the user could benefit from.\nPick the tips from \"unused_features\". If there are fewer than 2 unused features, pick the least-used ones from \"feature_counts\".\n\nReturn ONLY valid JSON. No markdown, no code fences, no explanation. Use exactly this shape:\n{\"profile\":\"power user\",\"tips\":[{\"feature\":\"tag\",\"tip\":\"...\"},{\"feature\":\"share\",\"tip\":\"...\"}]}\n\nUser data:\n{{ JSON.stringify($json) }}",
+        "batching": {
+          "batchSize": 1,
+          "delayBetweenBatches": 6000
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.9,
+      "position": [
+        1120,
+        0
+      ],
+      "id": "1adeacb0-2ec2-450b-abc7-8dc4c0244375",
+      "name": "Basic LLM Chain",
+      "retryOnFail": false,
+      "maxTries": 5,
+      "waitBetweenTries": 1500
+    },
+    {
+      "parameters": {
+        "modelName": "models/gemini-3.5-flash-lite",
+        "options": {
+          "maxOutputTokens": 2048,
+          "temperature": 0
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1.2,
+      "position": [
+        1056,
+        208
+      ],
+      "id": "1a6d85f2-d0ca-424a-aa93-6dad702b5555",
+      "name": "Google Gemini Chat Model",
+      "credentials": {
+        "googlePalmApi": {
+          "id": "thq0TtIWRR1mYHyv",
+          "name": "Google Gemini(PaLM) Api account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const summaries = $('Code in JavaScript').all();   // the node right before the LLM, same order as the answers\nconst answers = $input.all();\n\nreturn answers.map((item, i) => {\n  const raw = String(item.json.text ?? item.json.output ?? '');\n  const clean = raw.replace(/```json|```/g, '').trim();\n\n  let parsed;\n  try {\n    parsed = JSON.parse(clean);\n  } catch (e) {\n    parsed = { error: 'invalid JSON from model', raw };\n  }\n\n  return { json: { user_id: summaries[i].json.user_id, ...parsed } };\n});"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1472,
+        0
+      ],
+      "id": "561a9f4c-9849-4071-bec6-9faa96a27bac",
+      "name": "Code in JavaScript1"
+    },
+    {
+      "parameters": {
+        "jsCode": "return $input.all().map(item => {\n  const j = item.json;\n  const tips = Array.isArray(j.tips) ? j.tips : [];\n  return {\n    json: {\n      user_id: j.user_id,\n      profile: j.profile ?? 'error',\n      tip1_feature: tips[0]?.feature ?? '',\n      tip1: tips[0]?.tip ?? '',\n      tip2_feature: tips[1]?.feature ?? '',\n      tip2: tips[1]?.tip ?? ''\n    }\n  };\n});"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1696,
+        0
+      ],
+      "id": "25653f30-4d13-4c92-a353-0a6023488efe",
+      "name": "Flatten results"
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "type": "n8n-nodes-base.convertToFile",
+      "typeVersion": 1.2,
+      "position": [
+        2368,
+        0
+      ],
+      "id": "ecb16bf2-2666-4fe4-98b5-0f4fce7398c9",
+      "name": "Convert to File"
+    },
+    {
+      "parameters": {
+        "operation": "write",
+        "fileName": "/data/tips_results.csv",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1.1,
+      "position": [
+        2592,
+        0
+      ],
+      "id": "514e3a8a-107c-4365-ad54-7d8df74817dd",
+      "name": "Read/Write Files from Disk1"
+    },
+    {
+      "parameters": {
+        "fromEmail": "roshanmullackal1998@gmail.com",
+        "toEmail": "roshanmullackal1998@gmail.com",
+        "subject": "=Your feature tips, {{ $json.user_id }}",
+        "emailFormat": "text",
+        "text": "=Hi {{ $json.user_id }},\n\nYour usage profile: {{ $json.profile }}\n\nTip 1 ({{ $json.tip1_feature }}): {{ $json.tip1 }}\nTip 2 ({{ $json.tip2_feature }}): {{ $json.tip2 }}\n\nHappy documenting!",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        2144,
+        0
+      ],
+      "id": "76264838-0041-4942-8b05-79156d8fd1f1",
+      "name": "Send an Email",
+      "webhookId": "040d99ce-1138-433c-9f5e-1fb0098df452",
+      "credentials": {
+        "smtp": {
+          "id": "8wDEJpkRe69n5BwJ",
+          "name": "SMTP account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "maxItems": 2
+      },
+      "type": "n8n-nodes-base.limit",
+      "typeVersion": 1,
+      "position": [
+        1920,
+        0
+      ],
+      "id": "1dddfdc4-9507-4db2-a584-8ad78a36d364",
+      "name": "Limit"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "When clicking ‘Execute workflow’": {
+      "main": [
+        [
+          {
+            "node": "Read/Write Files from Disk",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read/Write Files from Disk": {
+      "main": [
+        [
+          {
+            "node": "Extract from File",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract from File": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript": {
+      "main": [
+        [
+          {
+            "node": "Basic LLM Chain",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Gemini Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Basic LLM Chain",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Basic LLM Chain": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript1": {
+      "main": [
+        [
+          {
+            "node": "Flatten results",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Flatten results": {
+      "main": [
+        [
+          {
+            "node": "Limit",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Convert to File": {
+      "main": [
+        [
+          {
+            "node": "Read/Write Files from Disk1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send an Email": {
+      "main": [
+        [
+          {
+            "node": "Convert to File",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Limit": {
+      "main": [
+        [
+          {
+            "node": "Send an Email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "versionId": "b45e5293-b2e1-40e5-9dc8-10bbba680cba",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "6b2d1eaf09b655ee0bdbd22b8fc4443f77245d7e9f2d7980329229238f302b85"
+  },
+  "nodeGroups": [],
+  "id": "1kZ20VloFHl1rwqw",
+  "tags": []
+}
